@@ -13,7 +13,7 @@ export const useProjectStore = create((set, get) => ({
     try {
       const url = statusFilter ? `/projects?status=${statusFilter}` : '/projects';
       const res = await api.get(url);
-      set({ projects: res.data.data, isLoading: false });
+      set({ projects: Array.isArray(res.data?.data) ? res.data.data : [], isLoading: false });
     } catch (err) {
       set({ error: err.response?.data?.message || 'Failed to fetch projects', isLoading: false });
     }
