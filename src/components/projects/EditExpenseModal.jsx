@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import dayjs from 'dayjs';
 import api from '../../services/api';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
-import { AlertTriangle, ExternalLink } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Search, X } from 'lucide-react';
 
 const EXPENSE_CATEGORIES = [
   { value: 'material', label: 'Material charges' },
@@ -44,6 +44,59 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
   const [receiptFile, setReceiptFile] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [workerSearchQuery, setWorkerSearchQuery] = useState('');
+  const [workerSearchResults, setWorkerSearchResults] = useState([]);
+  const [isSearchingWorkers, setIsSearchingWorkers] = useState(false);
+  const [extraWorkers, setExtraWorkers] = useState([]);
+  const [fallbackProjectWorkers, setFallbackProjectWorkers] = useState([]);
+
+  const baseProjectWorkers = workersList.length > 0 ? workersList : fallbackProjectWorkers;
+  const availableWorkers = useMemo(() => {
+    const map = new Map();
+    baseProjectWorkers.forEach((w) => {
+      if (w?._id) map.set(String(w._id), w);
+    });
+    extraWorkers.forEach((w) => {
+      if (w?._id && !map.has(String(w._id))) map.set(String(w._id), w);
+    });
+    return Array.from(map.values());
+  }, [baseProjectWorkers, extraWorkers]);
+
+  useEffect(() => {
+    if (!isOpen || form.category !== 'labour' || workersList.length > 0 || !projectId) return;
+    let cancelled = false;
+    api.get(`/workers?projectId=${projectId}`)
+      .then((res) => {
+        if (!cancelled) setFallbackProjectWorkers(res.data?.data || []);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isOpen, form.category, workersList.length, projectId]);
+
+  useEffect(() => {
+    const q = workerSearchQuery.trim();
+    if (!isOpen || form.category !== 'labour' || !q) {
+      setWorkerSearchResults([]);
+      setIsSearchingWorkers(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearchingWorkers(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.get(`/workers?search=${encodeURIComponent(q)}&limit=30`);
+        if (!cancelled) setWorkerSearchResults(res.data?.data || []);
+      } catch {
+        if (!cancelled) setWorkerSearchResults([]);
+      } finally {
+        if (!cancelled) setIsSearchingWorkers(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [workerSearchQuery, isOpen, form.category]);
 
   useEffect(() => {
     if (transaction && isOpen) {
@@ -64,6 +117,13 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
         newWorkerDailyRate: '',
         newWorkerVendorName: '',
       });
+      if (linkedId && transaction.linkedWorker && typeof transaction.linkedWorker === 'object') {
+        setExtraWorkers([transaction.linkedWorker]);
+      } else {
+        setExtraWorkers([]);
+      }
+      setWorkerSearchQuery('');
+      setWorkerSearchResults([]);
       setReceiptFile(null);
       setError(null);
     }
@@ -215,6 +275,107 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', backgroundColor: '#F0F9FF', padding: '10px', borderRadius: '8px', border: '1px solid #BAE6FD' }}>
             <div className="form-group">
               <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>
+                Search All Workers (Unlinked / Other Projects)
+              </label>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', color: '#64748B', pointerEvents: 'none' }} />
+                <input
+                  className="input"
+                  style={{ paddingLeft: '30px', paddingRight: workerSearchQuery ? '30px' : '10px', backgroundColor: '#FFFFFF' }}
+                  placeholder="Search by worker name, skill, or phone..."
+                  value={workerSearchQuery}
+                  onChange={(e) => setWorkerSearchQuery(e.target.value)}
+                />
+                {workerSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => { setWorkerSearchQuery(''); setWorkerSearchResults([]); }}
+                    style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748B', display: 'flex', padding: '2px' }}
+                    aria-label="Clear worker search"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              {workerSearchQuery.trim() && (
+                <div style={{
+                  marginTop: '6px',
+                  maxHeight: '160px',
+                  overflowY: 'auto',
+                  backgroundColor: '#FFFFFF',
+                  border: '1px solid #BAE6FD',
+                  borderRadius: '6px',
+                }}>
+                  {isSearchingWorkers ? (
+                    <div style={{ padding: '8px 10px', fontSize: '12px', color: '#64748B' }}>Searching all workers...</div>
+                  ) : workerSearchResults.length === 0 ? (
+                    <div style={{ padding: '8px 10px', fontSize: '12px', color: '#64748B' }}>No matching workers found.</div>
+                  ) : (
+                    workerSearchResults.map((w) => {
+                      const inCurrentProject = baseProjectWorkers.some((pw) => String(pw._id) === String(w._id));
+                      return (
+                        <button
+                          key={w._id}
+                          type="button"
+                          onClick={() => {
+                            if (!inCurrentProject) {
+                              setExtraWorkers((prev) => (prev.some((p) => String(p._id) === String(w._id)) ? prev : [...prev, w]));
+                            }
+                            const matchedTrade = SUBDIVISIONS.find((t) => w?.skill && t.toLowerCase() === w.skill.toLowerCase()) || form.subDivision || 'General';
+                            setForm({
+                              ...form,
+                              selectedWorkerId: String(w._id),
+                              workerName: w.name || '',
+                              subDivision: matchedTrade,
+                              isNewWorker: false,
+                            });
+                            setWorkerSearchQuery('');
+                            setWorkerSearchResults([]);
+                          }}
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '8px 10px',
+                            border: 'none',
+                            borderBottom: '1px solid #F1F5F9',
+                            background: 'transparent',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                            fontSize: '12px',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 600, color: '#0F172A' }}>{w.name}</div>
+                            <div style={{ fontSize: '11px', color: '#64748B' }}>
+                              {w.skill || 'General'} • {(w.workerType || 'daily_wage').replace('_', ' ')}
+                              {w.phone ? ` • ${w.phone}` : ''}
+                            </div>
+                          </div>
+                          <span style={{
+                            fontSize: '10px',
+                            fontWeight: 600,
+                            padding: '2px 6px',
+                            borderRadius: '999px',
+                            backgroundColor: inCurrentProject ? '#DCFCE7' : '#E0F2FE',
+                            color: inCurrentProject ? '#166534' : '#0369A1',
+                            whiteSpace: 'nowrap',
+                          }}>
+                            {inCurrentProject ? 'This Site' : 'Link to Site'}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>
                 Worker / Contractor
               </label>
               <select
@@ -242,7 +403,7 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
                       isNewWorker: false,
                     });
                   } else {
-                    const w = (workersList || []).find((item) => item._id === val);
+                    const w = availableWorkers.find((item) => String(item._id) === String(val));
                     const matchedTrade = SUBDIVISIONS.find((t) => w?.skill && t.toLowerCase() === w.skill.toLowerCase()) || form.subDivision || 'General';
                     setForm({
                       ...form,
@@ -255,7 +416,7 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
                 }}
               >
                 <option value="">— None / Manual Labour Name —</option>
-                {(workersList || []).map((w) => (
+                {availableWorkers.map((w) => (
                   <option key={w._id} value={w._id}>
                     {w.name} ({w.skill || 'General'} • {(w.workerType || 'daily_wage').replace('_', ' ')}{w.vendorName ? ` • ${w.vendorName}` : ''})
                   </option>

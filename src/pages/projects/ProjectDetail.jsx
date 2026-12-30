@@ -6938,6 +6938,7 @@ export default function ProjectDetail() {
           onSaved={() => {
             loadPettyCash();
             loadProjectData();
+            loadProjectWorkers();
           }}
         />
       )}
