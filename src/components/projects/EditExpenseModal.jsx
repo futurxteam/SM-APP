@@ -24,13 +24,22 @@ const SUBDIVISIONS = [
   'Welding', 'Tiles', 'Partition', 'Glazing', 'Gypsum', 'Unloading', 'Cleaning', 'General',
 ];
 
-export default function EditExpenseModal({ isOpen, onClose, projectId, transaction, onSaved }) {
+export default function EditExpenseModal({ isOpen, onClose, projectId, transaction, workersList = [], onSaved }) {
   const [form, setForm] = useState({
     category: 'material',
     customCategoryName: '',
     subDivision: 'General',
     description: '',
     amount: '',
+    selectedWorkerId: '',
+    workerName: '',
+    isNewWorker: false,
+    newWorkerName: '',
+    newWorkerPhone: '',
+    newWorkerSkill: 'General',
+    newWorkerType: 'contractor',
+    newWorkerDailyRate: '',
+    newWorkerVendorName: '',
   });
   const [receiptFile, setReceiptFile] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -38,12 +47,22 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
 
   useEffect(() => {
     if (transaction && isOpen) {
+      const linkedId = transaction.linkedWorker?._id || transaction.linkedWorker || '';
       setForm({
         category: transaction.category || 'material',
         customCategoryName: transaction.customCategoryName || '',
         subDivision: transaction.subDivision || transaction.materialSubDivision || 'General',
         description: transaction.description || '',
         amount: transaction.amount ?? '',
+        selectedWorkerId: linkedId ? String(linkedId) : '',
+        workerName: transaction.workerName || transaction.linkedWorker?.name || '',
+        isNewWorker: false,
+        newWorkerName: '',
+        newWorkerPhone: '',
+        newWorkerSkill: transaction.subDivision || 'General',
+        newWorkerType: 'contractor',
+        newWorkerDailyRate: '',
+        newWorkerVendorName: '',
       });
       setReceiptFile(null);
       setError(null);
@@ -58,6 +77,10 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
       setError('Please enter a valid positive amount.');
       return;
     }
+    if (form.category === 'labour' && form.isNewWorker && !form.newWorkerName.trim()) {
+      setError('Please enter the new worker / contractor name.');
+      return;
+    }
 
     setIsSaving(true);
     setError(null);
@@ -68,6 +91,19 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
       fd.append('subDivision', form.subDivision || 'General');
       fd.append('description', form.description || '');
       fd.append('amount', form.amount);
+      if (form.category === 'labour') {
+        fd.append('selectedWorkerId', form.selectedWorkerId || '');
+        fd.append('workerName', form.workerName || '');
+        fd.append('isNewWorker', String(Boolean(form.isNewWorker)));
+        if (form.isNewWorker) {
+          fd.append('newWorkerName', form.newWorkerName.trim());
+          fd.append('newWorkerPhone', form.newWorkerPhone || '');
+          fd.append('newWorkerSkill', form.newWorkerSkill || form.subDivision || 'General');
+          fd.append('newWorkerType', form.newWorkerType || 'contractor');
+          fd.append('newWorkerDailyRate', form.newWorkerDailyRate || '');
+          fd.append('newWorkerVendorName', form.newWorkerVendorName || '');
+        }
+      }
       if (receiptFile) {
         fd.append('receiptImage', receiptFile);
       }
@@ -159,12 +195,141 @@ export default function EditExpenseModal({ isOpen, onClose, projectId, transacti
             <select
               className="input"
               value={form.subDivision || 'General'}
-              onChange={(e) => setForm({ ...form, subDivision: e.target.value })}
+              onChange={(e) => {
+                const trade = e.target.value;
+                setForm({
+                  ...form,
+                  subDivision: trade,
+                  ...(form.isNewWorker ? { newWorkerSkill: trade } : {}),
+                });
+              }}
             >
               {SUBDIVISIONS.map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
+          </div>
+        )}
+
+        {form.category === 'labour' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', backgroundColor: '#F0F9FF', padding: '10px', borderRadius: '8px', border: '1px solid #BAE6FD' }}>
+            <div className="form-group">
+              <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>
+                Worker / Contractor
+              </label>
+              <select
+                className="input"
+                value={form.isNewWorker ? '__new_worker__' : (form.selectedWorkerId || '')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__new_worker__') {
+                    setForm({
+                      ...form,
+                      selectedWorkerId: '',
+                      workerName: '',
+                      isNewWorker: true,
+                      newWorkerName: '',
+                      newWorkerPhone: '',
+                      newWorkerSkill: form.subDivision || 'General',
+                      newWorkerType: 'contractor',
+                      newWorkerDailyRate: '',
+                      newWorkerVendorName: '',
+                    });
+                  } else if (val === '') {
+                    setForm({
+                      ...form,
+                      selectedWorkerId: '',
+                      isNewWorker: false,
+                    });
+                  } else {
+                    const w = (workersList || []).find((item) => item._id === val);
+                    const matchedTrade = SUBDIVISIONS.find((t) => w?.skill && t.toLowerCase() === w.skill.toLowerCase()) || form.subDivision || 'General';
+                    setForm({
+                      ...form,
+                      selectedWorkerId: val,
+                      workerName: w?.name || '',
+                      subDivision: matchedTrade,
+                      isNewWorker: false,
+                    });
+                  }
+                }}
+              >
+                <option value="">— None / Manual Labour Name —</option>
+                {(workersList || []).map((w) => (
+                  <option key={w._id} value={w._id}>
+                    {w.name} ({w.skill || 'General'} • {(w.workerType || 'daily_wage').replace('_', ' ')}{w.vendorName ? ` • ${w.vendorName}` : ''})
+                  </option>
+                ))}
+                <option value="__new_worker__">+ Create New Worker / Contractor & Link</option>
+              </select>
+            </div>
+
+            {!form.isNewWorker && !form.selectedWorkerId && (
+              <div className="form-group">
+                <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>
+                  Labour / Contractor Name (Manual)
+                </label>
+                <input
+                  className="input"
+                  placeholder="Enter worker or contractor name"
+                  value={form.workerName}
+                  onChange={(e) => setForm({ ...form, workerName: e.target.value })}
+                />
+              </div>
+            )}
+
+            {form.isNewWorker && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '6px', border: '1px solid #BAE6FD' }}>
+                <div className="responsive-grid-2col" style={{ gap: '8px' }}>
+                  <div className="form-group">
+                    <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>Worker / Contractor Name *</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. Dinu and team"
+                      value={form.newWorkerName}
+                      onChange={(e) => setForm({ ...form, newWorkerName: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>Skill / Trade</label>
+                    <select
+                      className="input"
+                      value={form.newWorkerSkill || form.subDivision || 'General'}
+                      onChange={(e) => setForm({ ...form, newWorkerSkill: e.target.value, subDivision: e.target.value })}
+                    >
+                      {SUBDIVISIONS.map((trade) => (
+                        <option key={trade} value={trade}>{trade}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="responsive-grid-2col" style={{ gap: '8px' }}>
+                  <div className="form-group">
+                    <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>Worker Type</label>
+                    <select
+                      className="input"
+                      value={form.newWorkerType}
+                      onChange={(e) => setForm({ ...form, newWorkerType: e.target.value })}
+                    >
+                      <option value="contractor">Contractor</option>
+                      <option value="daily_wage">Daily Wage</option>
+                      <option value="permanent">Permanent</option>
+                      <option value="vendor_supplied">Vendor Supplied</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label style={{ fontWeight: 600, fontSize: '12px', color: '#0C4A6E' }}>Phone (Optional)</label>
+                    <input
+                      className="input"
+                      placeholder="10-digit mobile"
+                      value={form.newWorkerPhone}
+                      onChange={(e) => setForm({ ...form, newWorkerPhone: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

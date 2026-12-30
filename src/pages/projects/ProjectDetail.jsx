@@ -6934,6 +6934,7 @@ export default function ProjectDetail() {
           onClose={() => setEditingExpenseTx(null)}
           projectId={projectId}
           transaction={editingExpenseTx}
+          workersList={workersList}
           onSaved={() => {
             loadPettyCash();
             loadProjectData();
